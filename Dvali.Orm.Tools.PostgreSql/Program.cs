@@ -78,7 +78,21 @@ dbFirst.SetHandler(async context =>
         context.ParseResult.GetValueForOption(ignoredSchemasOption) ?? Array.Empty<string>(),
         (context.ParseResult.GetValueForOption(ignoredTablesOption) ?? Array.Empty<string>()).Select(table => ((string?)null, table)).ToArray());
 });
-var root = new RootCommand("Dvali PostgreSQL code-first and database-first tools") { codeFirst, runCommand, dbFirst };
+var controllersProjectOption = new Option<string?>("--project", "Project directory containing entity classes; defaults to the current project");
+var controllersStartupProjectOption = new Option<string?>("--startup-project", "Application project where controllers are generated; defaults to --project");
+var addControllersCommand = new Command("add-controllers", "Generate or update custom controllers for entity classes")
+{
+    controllersProjectOption,
+    controllersStartupProjectOption
+};
+addControllersCommand.SetHandler(async context =>
+{
+    var entityProjectDirectory = FindProjectDirectory(context.ParseResult.GetValueForOption(controllersProjectOption));
+    var startupProjectDirectory = FindProjectDirectory(
+        context.ParseResult.GetValueForOption(controllersStartupProjectOption) ?? entityProjectDirectory);
+    await ControllerCodeGenerator.GenerateAsync(FindEntitiesDirectory(entityProjectDirectory), startupProjectDirectory);
+});
+var root = new RootCommand("Dvali PostgreSQL code-first and database-first tools") { codeFirst, runCommand, dbFirst, addControllersCommand };
 return await root.InvokeAsync(args.Length == 0 ? new[] { "--help" } : args);
 
 static string FindProjectDirectory(string? requested)
