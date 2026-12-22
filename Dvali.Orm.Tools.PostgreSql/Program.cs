@@ -9,7 +9,8 @@ using Dvali.Orm.Tools.Shared;
 
 var migrationNameArgument = new Argument<string>("migration-name", "Name of the migration to generate");
 var projectOption = new Option<string?>("--project", "Project directory; defaults to the current project");
-var addMigration = new Command("addmigration", "Generate a migration from the current entity model") { migrationNameArgument, projectOption };
+var addMigration = new Command("add-migration", "Generate a migration from the current entity model")
+{ migrationNameArgument, projectOption };
 addMigration.SetHandler(async context =>
 {
     var projectDirectory = FindProjectDirectory(context.ParseResult.GetValueForOption(projectOption));
@@ -19,7 +20,7 @@ addMigration.SetHandler(async context =>
 var deleteEntityOption = new Option<string>(new[] { "--entityname", "-entityname" }, "Entity class name") { IsRequired = true };
 var deletePropertyOption = new Option<string>(new[] { "--propertyname", "-propertyname" }, "Property to remove") { IsRequired = true };
 var deleteProjectOption = new Option<string?>("--project", "Project directory; defaults to the current project");
-var deleteColumn = new Command("deletecolumnmigration", "Remove an entity property and generate a column-drop migration")
+var deleteColumn = new Command("delete-column-migration", "Remove an entity property and generate a column-drop migration")
     { deleteEntityOption, deletePropertyOption, deleteProjectOption };
 deleteColumn.SetHandler(async context =>
 {
@@ -28,7 +29,7 @@ deleteColumn.SetHandler(async context =>
         Path.Combine(projectDirectory, "Generated"), "DeleteColumn",
         context.ParseResult.GetValueForOption(deleteEntityOption)!, context.ParseResult.GetValueForOption(deletePropertyOption)!);
 });
-var codeFirst = new Command("codefirst", "Code-first database commands") { addMigration, deleteColumn };
+var codeFirst = new Command("code-first", "Code-first database commands") { addMigration, deleteColumn };
 
 var migrationConnectionOption = new Option<string?>(new[] { "--connection", "-c" }, "PostgreSQL connection string; overrides application configuration");
 var migrationConnectionNameOption = new Option<string?>("--connection-name", "Name in ConnectionStrings");
@@ -47,6 +48,7 @@ migrationsCommand.SetHandler(async context =>
     var connection = ConnectionStringResolver.Resolve(context.ParseResult.GetValueForOption(migrationConnectionOption),
         context.ParseResult.GetValueForOption(migrationConnectionNameOption), projectDirectory,
         context.ParseResult.GetValueForOption(migrationStartupOption));
+    await SyncDbContextFromEntitiesAsync(projectDirectory);
     await MigrationRunner.RunAsync(projectDirectory, connection);
 });
 var runCommand = new Command("run", "Run database operations") { migrationsCommand };
@@ -59,7 +61,7 @@ var namespaceOption = new Option<string?>(new[] { "--namespace", "-n" }, "Namesp
 var ignoredSchemasOption = new Option<string[]>("--ignore-schema", "Schema name to exclude") { AllowMultipleArgumentsPerToken = true };
 var ignoredTablesOption = new Option<string[]>("--ignore-table", "Table name to exclude") { AllowMultipleArgumentsPerToken = true };
 var dbFirstProjectOption = new Option<string?>("--project", "Project directory; defaults to the current project");
-var dbFirst = new Command("dbfirst", "Generate entity classes from a PostgreSQL database schema")
+var dbFirst = new Command("database-first", "Generate entity classes from a PostgreSQL database schema")
 {
     connectionOption, connectionNameOption, startupOption, outputOption, namespaceOption, ignoredSchemasOption, ignoredTablesOption, dbFirstProjectOption
 };
@@ -70,7 +72,7 @@ dbFirst.SetHandler(async context =>
     outputDirectory = string.IsNullOrWhiteSpace(outputDirectory) ? Path.Combine(projectDirectory, "Entities") : Path.GetFullPath(outputDirectory, projectDirectory);
     var namespaceName = context.ParseResult.GetValueForOption(namespaceOption);
     namespaceName = string.IsNullOrWhiteSpace(namespaceName) ? $"{Path.GetFileName(projectDirectory)}.{Path.GetFileName(outputDirectory)}" : namespaceName;
-    await RunScaffoldAsync(ConnectionStringResolver.Resolve(context.ParseResult.GetValueForOption(connectionOption),
+    await RunScaffoldAsync(projectDirectory, ConnectionStringResolver.Resolve(context.ParseResult.GetValueForOption(connectionOption),
             context.ParseResult.GetValueForOption(connectionNameOption), projectDirectory,
             context.ParseResult.GetValueForOption(startupOption)), outputDirectory, namespaceName,
         context.ParseResult.GetValueForOption(ignoredSchemasOption) ?? Array.Empty<string>(),
@@ -109,12 +111,18 @@ static async Task GenerateMigrationSourceAsync(string projectDirectory, string e
     var snapshotPath = Path.Combine(outputFolder, "DatabaseModelSnapshot.cs");
     if (deleteEntity is not null && !File.Exists(snapshotPath))
         throw new InvalidOperationException("A database model snapshot is required to delete a column.");
-    var previousTables = File.Exists(snapshotPath) ? await LoadSnapshotExpressionsAsync(projectDirectory) : new List<DvlSqlCreateTableExpression>();
     var entityNamespace = GetEntityNamespace(entitiesFolder);
+    var contextSource = DbContextCodeGenerator.Generate(
+        currentTables.Select(table => table.AssociatedName ?? table.Name),
+        entityNamespace,
+        GetContextNamespace(entityNamespace));
+    var timestamp = DateTime.UtcNow;
+    var contextPath = Path.Combine(projectDirectory, "DbContext.cs");
+    await File.WriteAllTextAsync(contextPath, $"{Header(timestamp)}{Environment.NewLine}{contextSource}");
+    var previousTables = File.Exists(snapshotPath) ? await LoadSnapshotExpressionsAsync(projectDirectory) : new List<DvlSqlCreateTableExpression>();
     var plan = deleteEntity is null ? null : DeleteColumnMigration.Prepare(projectDirectory, entitiesFolder, deleteEntity, deleteProperty!, previousTables, currentTables);
     var builder = new DvlSqlPostgreCodeBuilder("_transaction");
     var body = plan is null ? previousTables.GetMigrationCode(currentTables, builder) : DeleteColumnMigration.GenerateBody(plan, previousTables, currentTables, builder);
-    var timestamp = DateTime.UtcNow;
     var className = $"Migration_{timestamp:yyyyMMddHHmmss}_{ToIdentifier(migrationName)}";
     var source = $$"""
                  {{Header(timestamp)}}
@@ -164,6 +172,7 @@ static async Task GenerateMigrationSourceAsync(string projectDirectory, string e
         DeleteColumnMigration.Apply(plan, outputPath, source, snapshotPath, snapshotSource);
     Console.WriteLine($"  wrote {outputPath}");
     Console.WriteLine($"  wrote {snapshotPath}");
+    Console.WriteLine($"  wrote {contextPath}");
 }
 static async Task<List<DvlSqlCreateTableExpression>> LoadSnapshotExpressionsAsync(string projectDirectory)
 {
@@ -191,10 +200,49 @@ static string? GetEntityNamespace(string folder)
 {
     foreach (var file in Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories))
     {
-        var match = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file), @"\bnamespace\s+([\w.]+)\s*[;{]");
+        var source = File.ReadAllText(file);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(
+                source,
+                @"\bclass\s+\w+\s*:\s*(?:[\w.]+\.)?DvlSqlEntityBase(?:\s*<[^>]+>)?(?=\s|,|\{)"))
+            continue;
+
+        var match = System.Text.RegularExpressions.Regex.Match(source, @"\bnamespace\s+([\w.]+)\s*[;{]");
         if (match.Success) return match.Groups[1].Value;
     }
     return null;
+}
+
+static string? GetContextNamespace(string? entitiesNamespace)
+{
+    const string entitiesSuffix = ".Entities";
+    return entitiesNamespace?.EndsWith(entitiesSuffix, StringComparison.Ordinal) == true
+        ? entitiesNamespace[..^entitiesSuffix.Length]
+        : entitiesNamespace;
+}
+
+static async Task SyncDbContextFromEntitiesAsync(string projectDirectory)
+{
+    var entitiesFolder = FindEntitiesDirectory(projectDirectory);
+    if (!Directory.Exists(entitiesFolder))
+        return;
+
+    var entityMatches = Directory.GetFiles(entitiesFolder, "*.cs", SearchOption.AllDirectories)
+        .Select(filePath => System.Text.RegularExpressions.Regex.Match(
+            File.ReadAllText(filePath),
+            @"\bclass\s+(\w+)\s*:\s*(?:[\w.]+\.)?DvlSqlEntityBase(?:\s*<[^>]+>)?(?=\s|,|\{)"))
+        .Where(match => match.Success)
+        .ToArray();
+    if (entityMatches.Length == 0)
+        return;
+
+    var entityNamespace = GetEntityNamespace(entitiesFolder);
+    var source = DbContextCodeGenerator.Generate(
+        entityMatches.Select(match => match.Groups[1].Value),
+        entityNamespace,
+        GetContextNamespace(entityNamespace));
+    var contextPath = Path.Combine(projectDirectory, "DbContext.cs");
+    await File.WriteAllTextAsync(contextPath, $"{Header(DateTime.UtcNow)}{Environment.NewLine}{source}");
+    Console.WriteLine($"  wrote {contextPath}");
 }
 static string ToIdentifier(string value)
 {
@@ -217,7 +265,7 @@ static string Header(DateTime utc)
     var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "unknown";
     return $"// <auto-generated />{Environment.NewLine}// Generated by Dvali.Orm.Tools.PostgreSql (PostgreSQL CLI) version {version}.{Environment.NewLine}// Generated at {utc.ToUniversalTime():yyyy-MM-dd HH:mm:ss} UTC.{Environment.NewLine}// Changes to this file may be overwritten when the tool is run.";
 }
-static async Task RunScaffoldAsync(string connectionString, string outputFolder, string namespaceName,
+static async Task RunScaffoldAsync(string projectDirectory, string connectionString, string outputFolder, string namespaceName,
     string[] ignoredSchemas, (string? SchemaName, string TableName)[] ignoredTables)
 {
     Console.WriteLine("Reading schema (postgres)...");
@@ -234,6 +282,10 @@ static async Task RunScaffoldAsync(string connectionString, string outputFolder,
         tables = tables.Where(table => !ignored.Contains((table.SchemaName, table.Name)) && !ignored.Contains((null, table.Name))).ToList();
     }
     var entities = EntityCodeGenerator.Generate(tables, new EntityGenerationOptions { Namespace = namespaceName });
+    var contextSource = DbContextCodeGenerator.Generate(
+        entities.Values.Select(source => System.Text.RegularExpressions.Regex.Match(source, @"\bpublic\s+class\s+(\w+)").Groups[1].Value),
+        namespaceName,
+        GetContextNamespace(namespaceName));
     Directory.CreateDirectory(outputFolder);
     var header = Header(DateTime.UtcNow);
     foreach (var (tableName, source) in entities)
@@ -242,4 +294,8 @@ static async Task RunScaffoldAsync(string connectionString, string outputFolder,
         await File.WriteAllTextAsync(file, $"{header}{Environment.NewLine}{source}");
         Console.WriteLine($"  wrote {file}");
     }
+
+    var contextPath = Path.Combine(projectDirectory, "DbContext.cs");
+    await File.WriteAllTextAsync(contextPath, $"{Header(DateTime.UtcNow)}{Environment.NewLine}{contextSource}");
+    Console.WriteLine($"  wrote {contextPath}");
 }
