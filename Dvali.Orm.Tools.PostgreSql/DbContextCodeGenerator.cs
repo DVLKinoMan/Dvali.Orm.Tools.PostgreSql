@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Dvali.Orm.Tools.PostgreSql;
 
@@ -7,7 +8,8 @@ internal static class DbContextCodeGenerator
     public static string Generate(
         IEnumerable<string> entityClassNames,
         string? entitiesNamespace,
-        string? contextNamespace)
+        string? contextNamespace,
+        IReadOnlyDictionary<string, string>? tableNames = null)
     {
         ArgumentNullException.ThrowIfNull(entityClassNames);
 
@@ -22,6 +24,7 @@ internal static class DbContextCodeGenerator
 
         var source = new StringBuilder();
         source.AppendLine("using Dvali.Orm;");
+        source.AppendLine("using DvlSql;");
         if (!string.IsNullOrWhiteSpace(entitiesNamespace) &&
             !string.Equals(entitiesNamespace, contextNamespace, StringComparison.Ordinal))
             source.AppendLine($"using {entitiesNamespace};");
@@ -44,6 +47,8 @@ internal static class DbContextCodeGenerator
 
         foreach (var (entityName, propertyName) in setProperties)
         {
+            if (tableNames is not null)
+                source.AppendLine($"    [global::DvlSql.Domain.Name({SymbolDisplay.FormatLiteral(tableNames[entityName], true)})]");
             source.AppendLine($"    public DvlSqlDbSet<{entityName}> {propertyName} => Set<{entityName}>();");
             source.AppendLine();
         }

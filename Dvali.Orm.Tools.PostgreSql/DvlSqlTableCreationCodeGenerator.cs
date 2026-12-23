@@ -7,6 +7,8 @@ namespace Dvali.Orm.CodeGen;
 
 public static class DvlSqlTableCreationCodeGenerator
 {
+    internal const string PluralTableNamingMarker = "// Dvali.Orm.Tools.PostgreSql.TableNaming: Plural";
+
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
     {
         "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",

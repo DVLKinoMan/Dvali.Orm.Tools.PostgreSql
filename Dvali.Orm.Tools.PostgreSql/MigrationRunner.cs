@@ -5,6 +5,7 @@ using DvlSql;
 using DvlSql.Domain;
 using DvlSql.Extensions;
 using DvlSql.PostgreSql;
+using Npgsql;
 
 internal static class MigrationRunner
 {
@@ -39,18 +40,18 @@ internal static class MigrationRunner
 
             if (history is null)
             {
-                await InsertHistoryAsync(dvlSql, historyTable, migration.Id, MigrationHistoryStatus.Pending);
+                await InsertHistoryAsync(connectionString, historyTable, migration.Id, MigrationHistoryStatus.Pending);
                 historyByName.Add(migration.Id, new MigrationHistory { Name = migration.Id, Status = MigrationHistoryStatus.Pending });
             }
             else
             {
-                await UpdateHistoryStatusAsync(dvlSql, historyTable, migration.Id, MigrationHistoryStatus.Pending);
+                await UpdateHistoryStatusAsync(connectionString, historyTable, migration.Id, MigrationHistoryStatus.Pending);
                 history.Status = MigrationHistoryStatus.Pending;
             }
 
             Console.WriteLine($"Applying migration '{migration.Id}'...");
             await migration.Apply(dvlSql, CancellationToken.None);
-            await UpdateHistoryStatusAsync(dvlSql, historyTable, migration.Id, MigrationHistoryStatus.Applied);
+            await UpdateHistoryStatusAsync(connectionString, historyTable, migration.Id, MigrationHistoryStatus.Applied);
             appliedCount++;
         }
 
@@ -87,22 +88,27 @@ internal static class MigrationRunner
     private static string QuoteIdentifier(string value) => $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     private static async Task InsertHistoryAsync(
-        IDvlSql dvlSql, string tableName, string migrationName, MigrationHistoryStatus status)
+        string connectionString, string tableName, string migrationName, MigrationHistoryStatus status)
     {
-        await dvlSql.InsertInto<string, int>(
-                tableName,
-                new DvlSqlType(QuoteIdentifier(nameof(MigrationHistory.Name)), SqlDbType.NVarChar, -1, true),
-                new DvlSqlType(QuoteIdentifier(nameof(MigrationHistory.Status)), SqlDbType.Int, isNotNull: true))
-            .Values((migrationName, (int)status))
-            .ExecuteAsync();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            $"INSERT INTO {tableName} ({QuoteIdentifier(nameof(MigrationHistory.Name))}, {QuoteIdentifier(nameof(MigrationHistory.Status))}) VALUES (@name, @status)", connection);
+        command.Parameters.AddWithValue("name", migrationName);
+        command.Parameters.AddWithValue("status", (int)status);
+        await command.ExecuteNonQueryAsync();
     }
 
-    private static Task UpdateHistoryStatusAsync(
-        IDvlSql dvlSql, string tableName, string migrationName, MigrationHistoryStatus status)
+    private static async Task UpdateHistoryStatusAsync(
+        string connectionString, string tableName, string migrationName, MigrationHistoryStatus status)
     {
-        var escapedName = migrationName.Replace("'", "''", StringComparison.Ordinal);
-        return dvlSql.ExecuteSqlAsync(
-            $"UPDATE {tableName} SET {QuoteIdentifier(nameof(MigrationHistory.Status))} = {(int)status} WHERE {QuoteIdentifier(nameof(MigrationHistory.Name))} = '{escapedName}';");
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            $"UPDATE {tableName} SET {QuoteIdentifier(nameof(MigrationHistory.Status))} = @status WHERE {QuoteIdentifier(nameof(MigrationHistory.Name))} = @name", connection);
+        command.Parameters.AddWithValue("name", migrationName);
+        command.Parameters.AddWithValue("status", (int)status);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<Assembly> BuildProjectAssemblyAsync(string projectDirectory)
