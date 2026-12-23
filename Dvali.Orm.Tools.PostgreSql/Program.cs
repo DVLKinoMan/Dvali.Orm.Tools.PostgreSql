@@ -174,6 +174,20 @@ static async Task GenerateMigrationSourceAsync(string projectDirectory, string e
         Console.WriteLine($"  wrote {contextPath}");
     }
     var previousTables = hasSnapshot ? await LoadSnapshotExpressionsAsync(projectDirectory) : new List<DvlSqlCreateTableExpression>();
+    foreach (var column in previousTables.SelectMany(table => table.ColumnExpressions))
+        if (column.Type == System.Data.SqlDbType.NVarChar && column.Size is null)
+            column.Size = -1;
+    foreach (var previousTable in previousTables)
+    {
+        var currentTable = currentTables.FirstOrDefault(table => (table.AssociatedName ?? table.Name) == (previousTable.AssociatedName ?? previousTable.Name));
+        if (currentTable is null) continue;
+        foreach (var previousColumn in previousTable.ColumnExpressions.Where(column => column.DefaultExpression?.Value is "gen_random_uuid()" or "LOCALTIMESTAMP"))
+        {
+            var currentColumn = currentTable.ColumnExpressions.FirstOrDefault(column => (column.AssociatedName ?? column.Name) == (previousColumn.AssociatedName ?? previousColumn.Name));
+            if (currentColumn is not null && previousColumn.DefaultExpression != currentColumn.DefaultExpression)
+                throw new InvalidOperationException($"Changing the generated default on '{previousTable.Name}.{previousColumn.Name}' requires a manual migration and snapshot update.");
+        }
+    }
     var plan = deleteEntity is null ? null : DeleteColumnMigration.Prepare(projectDirectory, entitiesFolder, deleteEntity, deleteProperty!, previousTables, currentTables);
     var builder = new DvlSqlPostgreCodeBuilder("_transaction");
     var body = plan is null ? previousTables.GetMigrationCode(currentTables, builder) : DeleteColumnMigration.GenerateBody(plan, builder);

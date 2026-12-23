@@ -114,13 +114,14 @@ public static class EntityCodeGenerator
         }
 
         var dependencies = entityData.Keys.ToDictionary(name => name, _ => new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
-        foreach (var (tableName, (_, content)) in entityData)
+        foreach (var (tableName, (className, content)) in entityData)
         {
-            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
-                         content, @"\[ForeignKey\(typeof\(([^)]+)\)\)\]"))
+            var declaration = CSharpSyntaxTree.ParseText(content).GetRoot().DescendantNodes()
+                .OfType<ClassDeclarationSyntax>().Single(item => item.Identifier.ValueText == className);
+            foreach (var property in GetColumnProperties(declaration))
             {
-                var target = match.Groups[1].Value.Trim().Split('.').Last();
-                if (tableNamesByClass.TryGetValue(target, out var referencedTable))
+                var target = GetForeignKeyClass(property);
+                if (target is not null && tableNamesByClass.TryGetValue(target, out var referencedTable))
                     dependencies[tableName].Add(referencedTable);
             }
         }
@@ -144,6 +145,19 @@ public static class EntityCodeGenerator
 
         if (ordered.Count != entityData.Count)
             throw new InvalidOperationException("Circular dependency detected in entity foreign keys.");
+        var tablesByName = ordered.ToDictionary(table => table.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var table in ordered)
+        foreach (var column in table.ColumnExpressions)
+        {
+            var foreignKey = column.ForeignKeyExpression;
+            if (foreignKey is null || !tablesByName.TryGetValue(foreignKey.ReferenceTableName, out var referencedTable))
+                continue;
+            var key = referencedTable.ColumnExpressions.FirstOrDefault(c => c.PrimaryKeyExpression is not null && c.AssociatedName == "Id");
+            if (key is not null && key.Name != foreignKey.ReferenceColumnName)
+                column.ForeignKeyExpression = new DvlSqlForeignKeyExpression(foreignKey.Name,
+                    foreignKey.AssociatedTableName ?? table.Name, foreignKey.ColumnName, foreignKey.ReferenceTableName,
+                    foreignKey.AssociatedColumnName ?? column.Name, key.Name);
+        }
         return ordered;
     }
 
@@ -152,8 +166,10 @@ public static class EntityCodeGenerator
     {
         var declaration = CSharpSyntaxTree.ParseText(fileContent).GetRoot().DescendantNodes()
             .OfType<ClassDeclarationSyntax>().Single(item => item.Identifier.ValueText == className);
-        var propertyNames = declaration.Members.OfType<PropertyDeclarationSyntax>()
-            .ToDictionary(property => property.Identifier.ValueText, property => useMappedNames ? GetMappedName(property.AttributeLists) : null);
+        var properties = declaration.Members.OfType<PropertyDeclarationSyntax>()
+            .ToDictionary(property => property.Identifier.ValueText);
+        var propertyNames = properties.ToDictionary(pair => pair.Key, pair => useMappedNames ? GetMappedName(pair.Value.AttributeLists) : null);
+        var propertySizes = properties.ToDictionary(pair => pair.Key, pair => GetDeclaredSize(pair.Value));
         var columns = new List<DvlSqlCreateColumnExpression>();
         var baseType = System.Text.RegularExpressions.Regex.Match(fileContent,
             @"class\s+\w+\s*:\s*(?:[\w.]+\.)?DvlSqlEntityBase\s*<\s*([^>]+)\s*>");
@@ -162,39 +178,27 @@ public static class EntityCodeGenerator
             var keyType = baseType.Groups[1].Value.Trim();
             if (!TryMapClrTypeToSqlType(keyType, out var keySqlType))
                 throw new InvalidOperationException($"Unsupported entity key type '{keyType}' in '{className}'.");
-            columns.Add(new DvlSqlCreateColumnExpression("Id", "Id")
+            var idColumnName = propertyNames.GetValueOrDefault("Id") ?? "Id";
+            var idColumn = new DvlSqlCreateColumnExpression(idColumnName, "Id")
             {
                 Type = keySqlType,
+                Size = keySqlType == SqlDbType.NVarChar ? propertySizes.GetValueOrDefault("Id") ?? -1 : null,
                 IsNull = false,
-                PrimaryKeyExpression = new DvlSqlPrimaryKeyExpression($"PK_{tableName}", "Id")
-            });
+                PrimaryKeyExpression = new DvlSqlPrimaryKeyExpression($"PK_{tableName}", idColumnName)
+            };
+            ConfigureAutoGeneration(idColumn, true, tableName, className);
+            columns.Add(idColumn);
         }
 
-        string? pendingForeignKey = null;
-        var pendingPrimaryKey = false;
-        foreach (var sourceLine in fileContent.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None))
+        foreach (var property in GetColumnProperties(declaration))
         {
-            var line = sourceLine.Trim();
-            var foreignKeyMatch = System.Text.RegularExpressions.Regex.Match(line, @"\[ForeignKey\(typeof\(([^)]+)\)\)\]");
-            if (foreignKeyMatch.Success)
-                pendingForeignKey = foreignKeyMatch.Groups[1].Value.Trim().Split('.').Last();
-            if (line.Contains("[PrimaryKey]", StringComparison.Ordinal))
-                pendingPrimaryKey = true;
-
-            var property = System.Text.RegularExpressions.Regex.Match(line,
-                @"public\s+([\w?.\[\]]+)\s+(\w+)\s*\{\s*get;\s*set;\s*\}");
-            if (!property.Success)
-                continue;
-
-            var clrType = property.Groups[1].Value;
-            var propertyName = property.Groups[2].Value;
+            var clrType = property.Type.ToString();
+            var propertyName = property.Identifier.ValueText;
             var columnName = propertyNames.TryGetValue(propertyName, out var mappedName) ? mappedName ?? propertyName : propertyName;
             if (!TryMapClrTypeToSqlType(clrType, out var sqlType))
-            {
-                pendingForeignKey = null;
-                pendingPrimaryKey = false;
                 continue;
-            }
+            var foreignKey = GetForeignKeyClass(property);
+            var isPrimaryKey = HasAttribute(property, "PrimaryKey");
 
             var existing = columns.FirstOrDefault(column => string.Equals(column.AssociatedName, propertyName, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
@@ -202,35 +206,73 @@ public static class EntityCodeGenerator
                 if (!string.Equals(existing.Name, columnName, StringComparison.Ordinal))
                     throw new InvalidOperationException($"Mapping the inherited key '{className}.{propertyName}' to a different column is not supported.");
                 existing.Type = sqlType;
+                existing.Size = sqlType == SqlDbType.NVarChar ? propertySizes.GetValueOrDefault(propertyName) ?? -1 : null;
                 existing.IsNull = clrType.EndsWith("?", StringComparison.Ordinal);
-                pendingForeignKey = null;
-                pendingPrimaryKey = false;
+                ConfigureAutoGeneration(existing, true, tableName, className);
                 continue;
             }
 
             var column = new DvlSqlCreateColumnExpression(columnName, propertyName)
             {
                 Type = sqlType,
+                Size = sqlType == SqlDbType.NVarChar ? propertySizes.GetValueOrDefault(propertyName) ?? -1 : null,
                 IsNull = clrType.EndsWith("?", StringComparison.Ordinal)
             };
-            if (pendingPrimaryKey)
+            ConfigureAutoGeneration(column, HasAttribute(property, "AutoGenerated"), tableName, className);
+            if (isPrimaryKey)
                 column.PrimaryKeyExpression = new DvlSqlPrimaryKeyExpression($"PK_{tableName}", columnName);
-            if (pendingForeignKey is not null)
+            if (foreignKey is not null)
             {
-                var referencedTable = useMappedNames && tableNamesByClass.TryGetValue(pendingForeignKey, out var mappedTable)
-                    ? mappedTable : pendingForeignKey;
+                var referencedTable = useMappedNames && tableNamesByClass.TryGetValue(foreignKey, out var mappedTable)
+                    ? mappedTable : foreignKey;
                 column.ForeignKeyExpression = new DvlSqlForeignKeyExpression(
                     $"FK_{tableName}_{columnName}_{referencedTable}", className, columnName,
                     referencedTable, propertyName, "Id");
             }
             columns.Add(column);
-            pendingForeignKey = null;
-            pendingPrimaryKey = false;
         }
 
         var table = new DvlSqlCreateTableExpression(tableName, className);
         table.ColumnExpressions.AddRange(columns);
         return table;
+    }
+
+    private static IEnumerable<PropertyDeclarationSyntax> GetColumnProperties(ClassDeclarationSyntax declaration) =>
+        declaration.Members.OfType<PropertyDeclarationSyntax>().Where(property =>
+            property.Modifiers.Any(SyntaxKind.PublicKeyword) && !property.Modifiers.Any(SyntaxKind.StaticKeyword) &&
+            !HasAttribute(property, "Ignore") && property.AccessorList is { } accessors &&
+            accessors.Accessors.Count == 2 &&
+            accessors.Accessors.Any(accessor => accessor.IsKind(SyntaxKind.GetAccessorDeclaration) && accessor.SemicolonToken.IsKind(SyntaxKind.SemicolonToken) && accessor.Modifiers.Count == 0) &&
+            accessors.Accessors.Any(accessor => accessor.IsKind(SyntaxKind.SetAccessorDeclaration) && accessor.SemicolonToken.IsKind(SyntaxKind.SemicolonToken) && accessor.Modifiers.Count == 0));
+
+    private static bool HasAttribute(PropertyDeclarationSyntax property, string name) =>
+        property.AttributeLists.SelectMany(list => list.Attributes)
+            .Any(attribute => attribute.Name.ToString().Split('.').Last() is var attributeName &&
+                (attributeName == name || attributeName == name + "Attribute"));
+
+    private static string? GetForeignKeyClass(PropertyDeclarationSyntax property)
+    {
+        var attribute = property.AttributeLists.SelectMany(list => list.Attributes)
+            .FirstOrDefault(item => item.Name.ToString().Split('.').Last() is "ForeignKey" or "ForeignKeyAttribute");
+        return attribute?.ArgumentList?.Arguments.FirstOrDefault()?.Expression is TypeOfExpressionSyntax typeOf
+            ? typeOf.Type.ToString().Split('.').Last()
+            : null;
+    }
+
+    private static void ConfigureAutoGeneration(DvlSqlCreateColumnExpression column, bool autoGenerated, string tableName, string className)
+    {
+        column.IsIdentity = autoGenerated && column.Type == SqlDbType.Int;
+        if (column.IsIdentity && column.IsNull)
+            throw new InvalidOperationException($"Auto-generated integer '{className}.{column.AssociatedName}' cannot be nullable.");
+        var defaultValue = autoGenerated ? column.Type switch
+        {
+            SqlDbType.UniqueIdentifier => "gen_random_uuid()",
+            SqlDbType.DateTime2 => "LOCALTIMESTAMP",
+            _ => null
+        } : null;
+        column.DefaultExpression = defaultValue is null
+            ? null
+            : new DvlSqlDefaultExpression($"DF_{tableName}_{column.Name}", defaultValue, column.Name);
     }
 
     private static string? GetMappedName(SyntaxList<AttributeListSyntax> attributeLists)
@@ -245,6 +287,28 @@ public static class EntityCodeGenerator
             !literal.IsKind(SyntaxKind.StringLiteralExpression) || string.IsNullOrWhiteSpace(literal.Token.ValueText))
             throw new InvalidOperationException("A Name attribute must contain one non-empty string literal.");
         return literal.Token.ValueText;
+    }
+
+    private static int? GetDeclaredSize(PropertyDeclarationSyntax property)
+    {
+        var attributes = property.AttributeLists.SelectMany(list => list.Attributes)
+            .Where(attribute => attribute.Name.ToString().Split('.').Last() is "Size" or "SizeAttribute")
+            .ToArray();
+        if (attributes.Length == 0)
+            return null;
+        if (attributes.Length != 1 || attributes[0].ArgumentList?.Arguments.Count != 1 ||
+            attributes[0].ArgumentList!.Arguments[0].NameEquals is not null)
+            throw new InvalidOperationException($"[Size] on '{property.Identifier.ValueText}' must contain one integer literal.");
+        var expression = attributes[0].ArgumentList!.Arguments[0].Expression;
+        var size = expression is PrefixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.UnaryMinusExpression) &&
+                   unary.Operand is LiteralExpressionSyntax negative && negative.Token.Value is int negativeValue
+            ? -negativeValue
+            : expression is LiteralExpressionSyntax literal && literal.Token.Value is int value ? value : 0;
+        if (size != -1 && size <= 0)
+            throw new InvalidOperationException($"[Size] on '{property.Identifier.ValueText}' must be positive or -1.");
+        if (!TryMapClrTypeToSqlType(property.Type.ToString(), out var sqlType) || sqlType != SqlDbType.NVarChar)
+            throw new InvalidOperationException($"[Size] on '{property.Identifier.ValueText}' is only supported on string properties.");
+        return size;
     }
 
     private static bool TryMapClrTypeToSqlType(string clrType, out SqlDbType sqlType)
@@ -324,12 +388,14 @@ public static class EntityCodeGenerator
         sb.AppendLine($"public class {className} : {options.EntityBaseTypeName}<{pkClrType}>");
         sb.AppendLine("{");
 
-        if (pkColumn is not null)
+        if (pkColumn is { Size: > 0 } && pkClrType == "string")
         {
-            var altName = ToPascalCase(pkColumn.Name);
-            sb.AppendLine($"    // Id ({pkClrType}) is inherited from {options.EntityBaseTypeName}<{pkClrType}>");
-            if (!string.Equals(altName, "Id", StringComparison.Ordinal))
-                sb.AppendLine($"    // public {pkClrType} {altName} {{ get; set; }}");
+            if (!string.Equals(pkColumn.Name, "Id", StringComparison.Ordinal))
+                sb.AppendLine($"    [Name({SymbolDisplay.FormatLiteral(pkColumn.Name, true)})]");
+            sb.AppendLine($"    [Size({pkColumn.Size.Value})]");
+            sb.AppendLine("    [PrimaryKey]");
+            sb.AppendLine("    [AutoGenerated]");
+            sb.AppendLine("    public override string Id { get => base.Id; set => base.Id = value; }");
             sb.AppendLine();
         }
 
@@ -350,6 +416,8 @@ public static class EntityCodeGenerator
                 {
                     var fkClrType = MapSqlTypeToClr(column.Type!.Value, column.IsNull);
 
+                    if (fkClrType.TrimEnd('?') == "string" && column.Size is > 0)
+                        sb.AppendLine($"    [Size({column.Size.Value})]");
                     sb.AppendLine($"    [ForeignKey(typeof({refClassName}))]");
                     sb.AppendLine($"    public {fkClrType} {propName} {{ get; set; }}");
                     sb.AppendLine();
@@ -366,6 +434,8 @@ public static class EntityCodeGenerator
             }
 
             var scalarType = MapSqlTypeToClr(column.Type!.Value, column.IsNull);
+            if (scalarType.TrimEnd('?') == "string" && column.Size is > 0)
+                sb.AppendLine($"    [Size({column.Size.Value})]");
             sb.AppendLine($"    public {scalarType} {propName} {{ get; set; }}");
         }
 

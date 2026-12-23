@@ -12,7 +12,7 @@
 		<PackageId>bestorm</PackageId>
 		<PackageOutputPath>./nupkg</PackageOutputPath>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<Version>4.0.1</Version>
+		<Version>4.0.5</Version>
 		<RootNamespace>Dvali.Orm.Tools.PostgreSql</RootNamespace>
 	</PropertyGroup>
 

@@ -82,7 +82,7 @@ internal static class DeleteColumnMigration
     public static string GenerateBody(Plan plan, ICodeBuilder builder)
     {
         var column = plan.PreviousColumn;
-        foreach (var constraint in new[] { column.ForeignKeyExpression?.Name, column.DefaultExpression?.Name, column.UniqueExpression?.Name }.Where(name => name is not null).Distinct())
+        foreach (var constraint in new[] { column.ForeignKeyExpression?.Name, column.UniqueExpression?.Name }.Where(name => name is not null).Distinct())
             new DvlSqlAlterTableExpression(plan.PreviousTable.Name, plan.PreviousTable.AssociatedName)
             { DropConstraintExpression = new DvlSqlDropConstraintExpression(constraint!) }.Visit(builder);
         new DvlSqlAlterTableExpression(plan.PreviousTable.Name, plan.PreviousTable.AssociatedName)

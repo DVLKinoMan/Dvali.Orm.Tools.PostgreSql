@@ -100,7 +100,8 @@ public static class DvlSqlTableCreationCodeGenerator
                 source.AppendLine($"            Size = {FormatNullable(column.Size)},");
                 source.AppendLine($"            Precision = {FormatNullable(column.Precision)},");
                 source.AppendLine($"            Scale = {FormatNullable(column.Scale)},");
-                source.AppendLine($"            IsNull = {column.IsNull.ToString().ToLowerInvariant()}");
+                source.AppendLine($"            IsNull = {column.IsNull.ToString().ToLowerInvariant()},");
+                source.AppendLine($"            IsIdentity = {column.IsIdentity.ToString().ToLowerInvariant()}");
                 source.AppendLine("        };");
                 if (column.PrimaryKeyExpression is { } pk)
                     source.AppendLine($"        {columnVar}.PrimaryKeyExpression = new DvlSqlPrimaryKeyExpression({Literal(pk.Name)}, {Literal(pk.ColumnName)});");
@@ -127,6 +128,8 @@ public static class DvlSqlTableCreationCodeGenerator
         if (column.Type.HasValue)
             source.AppendLine($"                .AsType(SqlDbType.{column.Type.Value}, {FormatNullable(column.Size)}, {FormatNullable(column.Precision)}, {FormatNullable(column.Scale)})");
         source.AppendLine(column.IsNull ? "                .AsNull()" : "                .AsNotNull()");
+        if (column.IsIdentity)
+            source.AppendLine("                .AsIdentity()");
         if (column.PrimaryKeyExpression is { } pk)
             source.AppendLine($"                .AsPrimaryKey({Literal(pk.Name)})");
         if (column.DefaultExpression is { } defaultExpression)
