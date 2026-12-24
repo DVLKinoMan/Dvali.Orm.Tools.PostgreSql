@@ -79,6 +79,12 @@ internal static class MigrationRunner
             .ExecuteAsync();
     }
 
+    public static bool IsHistoryEntity(string name) =>
+        string.Equals(name, nameof(MigrationHistory), StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsHistoryTable(string name) =>
+        string.Equals(name, GetHistoryEntityName(), StringComparison.OrdinalIgnoreCase) || IsHistoryEntity(name);
+
     private static string GetHistoryEntityName() =>
         typeof(MigrationHistory).GetCustomAttribute<NameAttribute>()?.Name
         ?? throw new InvalidOperationException("MigrationHistory must have a DvlSql NameAttribute.");

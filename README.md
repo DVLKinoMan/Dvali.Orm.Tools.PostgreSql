@@ -50,7 +50,7 @@ dvali-pg database-first --project .
 
 This uses the API project's `appsettings.json` or a detected single configured connection. To override that configuration explicitly, add `--connection "Host=..."` or `--connection-name DefaultConnection`.
 
-Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. Use `--ignore-schema` and `--ignore-table` to exclude schemas or tables.
+Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. The `_MigrationHistories` and `MigrationHistory` tables are excluded automatically. Use `--ignore-schema` and `--ignore-table` to exclude other schemas or tables.
 
 ## Migrations
 
@@ -89,3 +89,19 @@ dvali-pg code-first delete-column-migration --entityname Person --propertyname N
 ```
 
 Migration execution requires a PostgreSQL connection. It is resolved automatically from the API project's `appsettings.json` when one connection is configured. Use `--connection-name` for one of several entries, `--connection` to override the configuration explicitly, or `--startup-project` to select the API project. Never apply an initial migration to a database that already contains its tables without planning a baseline.
+
+## DTO classes and DTO controllers
+
+```powershell
+dvali-pg add-dto-controllers --startup-project ..\MyApp.Web --entity-project .
+```
+
+The command generates `{EntityName}Dto` for every entity and adds `{EntityName}DtoController` to the startup project's `Controllers` folder. Controllers inherit `DvlControllerDtoBase` from `Dvali.Orm.SqlServer.Api`, which the startup project must reference. This API project currently depends on the SQL Server provider, even when used with PostgreSQL. It also references `Microsoft.AspNetCore.Mvc.Core` 2.3.9, which has a [known high-severity vulnerability](https://github.com/advisories/GHSA-c35g-x539-955v); address that dependency before using it.
+
+DTOs default to the startup project's `Features/DtoCommands` folder. Use `--project` to select another DTO project, `--folder` to select another relative folder, or `--entity-project` to select the project containing entity classes:
+
+```powershell
+dvali-pg add-dto-controllers --startup-project ..\MyApp.Web --entity-project ..\MyApp.Persistence --project ..\MyApp.Application --folder Features\Dtos
+```
+
+Entity-valued properties are generated as the corresponding DTO types, including inside collections and nullable types. Both controller generation commands skip the `MigrationHistory` entity. Existing files are left unchanged; update or remove an existing DTO before regenerating it.

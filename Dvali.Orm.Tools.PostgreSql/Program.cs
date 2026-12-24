@@ -92,7 +92,37 @@ addControllersCommand.SetHandler(async context =>
         context.ParseResult.GetValueForOption(controllersStartupProjectOption) ?? entityProjectDirectory);
     await ControllerCodeGenerator.GenerateAsync(FindEntitiesDirectory(entityProjectDirectory), startupProjectDirectory);
 });
-var root = new RootCommand("Dvali PostgreSQL code-first and database-first tools") { codeFirst, runCommand, dbFirst, addControllersCommand };
+
+var dtoProjectOption = new Option<string?>("--project", "Project where DTO classes are generated; defaults to the startup project");
+var dtoStartupProjectOption = new Option<string?>("--startup-project", "Application project where Controllers are generated; defaults to the entity project");
+var dtoEntityProjectOption = new Option<string?>("--entity-project", "Project containing entity classes; defaults to the startup project");
+var dtoFolderOption = new Option<string?>("--folder", "DTO folder relative to the DTO project; defaults to Features/DtoCommands");
+var addDtoControllersCommand = new Command("add-dto-controllers", "Generate DTO classes and DTO controllers for entity classes")
+{
+    dtoProjectOption,
+    dtoStartupProjectOption,
+    dtoEntityProjectOption,
+    dtoFolderOption
+};
+addDtoControllersCommand.SetHandler(async context =>
+{
+    var entityProjectDirectory = FindProjectDirectory(context.ParseResult.GetValueForOption(dtoEntityProjectOption)
+        ?? context.ParseResult.GetValueForOption(dtoStartupProjectOption));
+    var startupProjectDirectory = FindProjectDirectory(
+        context.ParseResult.GetValueForOption(dtoStartupProjectOption) ?? entityProjectDirectory);
+    var dtoProjectDirectory = FindProjectDirectory(
+        context.ParseResult.GetValueForOption(dtoProjectOption) ?? startupProjectDirectory);
+
+    await DtoControllerCodeGenerator.GenerateAsync(
+        entityProjectDirectory,
+        startupProjectDirectory,
+        dtoProjectDirectory,
+        context.ParseResult.GetValueForOption(dtoFolderOption));
+});
+var root = new RootCommand("Dvali PostgreSQL code-first and database-first tools")
+{
+    codeFirst, runCommand, dbFirst, addControllersCommand, addDtoControllersCommand
+};
 return await root.InvokeAsync(args.Length == 0 ? new[] { "--help" } : args);
 
 static string FindProjectDirectory(string? requested)
