@@ -14,11 +14,41 @@ dotnet tool install --global bestorm --version 4.0.5 --add-source .\Dvali.Orm.To
 
 If already installed, use `dotnet tool update` instead. The command is `dvali-pg`, so it can coexist with the SQL Server tool's `dvali` command.
 
+## Use the API's `appsettings.json`
+
+You do not need to type a connection string for every command when the API project already contains it in `appsettings.json`. Database-first scaffolding and migration application can read it automatically:
+
+```json
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Host=localhost;Database=AppDb;Username=postgres;Password=..."
+  }
+}
+```
+
+With the API project detected or explicitly selected, run:
+
+```powershell
+dvali-pg database-first --project .
+dvali-pg run migrations --project .
+```
+
+Code-first migration generation and controller generation do not use connection strings:
+
+```powershell
+dvali-pg code-first add-migration InitialCreate --project .
+dvali-pg add-controllers --project .
+```
+
+For explicit control, database commands accept `--connection` (or `-c`) and `--connection-name`. If neither is supplied, the tool reads `appsettings.json`, `appsettings.{DOTNET_ENVIRONMENT}.json` (falling back to `ASPNETCORE_ENVIRONMENT` and then `Production`), and environment variables from the selected startup project or the detected/current project. Exactly one `ConnectionStrings` entry is used automatically; use `--connection-name` when several are configured. Use `--startup-project` to point to the API project containing the configuration.
+
 ## Database-first
 
 ```powershell
-dvali-pg database-first --project . --connection "Host=localhost;Database=AppDb;Username=postgres;Password=..."
+dvali-pg database-first --project .
 ```
+
+This uses the API project's `appsettings.json` or a detected single configured connection. To override that configuration explicitly, add `--connection "Host=..."` or `--connection-name DefaultConnection`.
 
 Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. Use `--ignore-schema` and `--ignore-table` to exclude schemas or tables.
 
@@ -26,8 +56,10 @@ Generated entities default to the project's `Entities` folder and the evaluated 
 
 ```powershell
 dvali-pg code-first add-migration InitialCreate --project .
-dvali-pg run migrations --project . --startup-project ..\MyApi --connection-name DefaultConnection
+dvali-pg run migrations --project .
 ```
+
+Use `--startup-project ..\MyApi` if the API project cannot be detected, `--connection-name DefaultConnection` to select one of several connections, or `--connection "<connection-string>"` to override configuration.
 
 New model snapshots automatically pluralize table names, including entity `[Name]` attributes: `Person` becomes `Persons` and `[Name("PhoneNumber")]` becomes `PhoneNumbers`. PostgreSQL folds unquoted identifiers to lowercase, so the physical tables are normally `persons` and `phonenumbers`. Property-level `[Name]` attributes retain their column mapping. Existing legacy snapshots keep their original naming and are not automatically renamed. Generating a migration does not inspect the database; review migrations before applying them.
 
@@ -56,4 +88,4 @@ If the model has not changed, no migration is generated. To remove an entity pro
 dvali-pg code-first delete-column-migration --entityname Person --propertyname Name --project .
 ```
 
-Migration execution requires a PostgreSQL connection. Use `--connection`, or configure `ConnectionStrings` in the startup project and use `--connection-name` when needed. Never apply an initial migration to a database that already contains its tables without planning a baseline.
+Migration execution requires a PostgreSQL connection. It is resolved automatically from the API project's `appsettings.json` when one connection is configured. Use `--connection-name` for one of several entries, `--connection` to override the configuration explicitly, or `--startup-project` to select the API project. Never apply an initial migration to a database that already contains its tables without planning a baseline.
