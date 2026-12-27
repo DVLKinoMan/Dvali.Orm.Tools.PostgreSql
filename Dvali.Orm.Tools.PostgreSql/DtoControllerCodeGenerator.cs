@@ -142,7 +142,7 @@ internal static class DtoControllerCodeGenerator
         controllerNamespace = string.IsNullOrWhiteSpace(controllerNamespace) ? "Controllers" : $"{controllerNamespace}.Controllers";
         var source = new StringBuilder();
         source.AppendLine("using Dvali.Orm;");
-        source.AppendLine("using Dvali.Orm.SqlServer.Api;");
+        source.AppendLine("using Dvali.Orm.PostgreSql.Api;");
         source.AppendLine("using DvlSql.Domain;");
         source.AppendLine("using Microsoft.AspNetCore.Mvc;");
         if (!string.IsNullOrWhiteSpace(entity.Namespace)) source.AppendLine($"using {entity.Namespace};");
