@@ -42,7 +42,7 @@ You do not need to type a connection string for every command when the API proje
 With the API project detected or explicitly selected, run:
 
 ```powershell
-dvali-pg database-first --project .
+dvali-pg database-first --project . --schema-name public
 dvali-pg run migrations --project .
 ```
 
@@ -60,12 +60,23 @@ Do not commit real passwords in `appsettings.json`. Set an environment variable 
 ## Database-first
 
 ```powershell
-dvali-pg database-first --project .
+dvali-pg database-first --project . --schema-name public
 ```
+
+`--schema-name` is required. Only the tables of that schema are generated, and the command fails if it finds none. A foreign key to a table in another schema becomes a plain property without a navigation property.
+
+Use `--ignore-table` to skip tables. It accepts several names and can be repeated:
+
+```powershell
+dvali-pg database-first --project . --schema-name public --ignore-table logs audit_entries
+dvali-pg database-first --project . --schema-name public --ignore-table logs --ignore-table audit_entries
+```
+
+The generated code does not contain the schema name. For a schema other than `public`, add it to the connection string of your application, for example `Search Path=sales`.
 
 This uses the API project's `appsettings.json` or a detected single configured connection. To override that configuration explicitly, add `--connection "Host=..."` or `--connection-name DefaultConnection`.
 
-Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. The `_MigrationHistories` and `MigrationHistory` tables are excluded automatically. Use `--ignore-schema` and `--ignore-table` to exclude other schemas or tables.
+Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. The `_MigrationHistories` and `MigrationHistory` tables are excluded automatically.
 
 ## Migrations
 
@@ -132,5 +143,5 @@ dotnet pack .\Dvali.Orm.Tools.PostgreSql\Dvali.Orm.Tools.PostgreSql.csproj -c Re
 The NuGet package is written to `Dvali.Orm.Tools.PostgreSql/nupkg`. To try that build instead of the released one:
 
 ```powershell
-dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.0.1 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
+dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.1.0 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
 ```
