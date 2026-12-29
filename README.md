@@ -76,7 +76,7 @@ The generated code does not contain the schema name. For a schema other than `pu
 
 This uses the API project's `appsettings.json` or a detected single configured connection. To override that configuration explicitly, add `--connection "Host=..."` or `--connection-name DefaultConnection`.
 
-Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. The `_MigrationHistories` and `MigrationHistory` tables are excluded automatically.
+Generated entities default to the project's `Entities` folder and the evaluated project root namespace followed by `.Entities`. Each file is named after its entity class, in the singular: the table `persons` becomes the class `Person` in `Person.cs`. Earlier versions named the file after the table (`persons.cs`); the tool deletes such a generated file when it writes the new one. A custom output directory uses its final directory name as the namespace suffix; `--namespace` overrides the namespace. The `_MigrationHistories` and `MigrationHistory` tables are excluded automatically.
 
 ## Migrations
 
@@ -143,5 +143,5 @@ dotnet pack .\Dvali.Orm.Tools.PostgreSql\Dvali.Orm.Tools.PostgreSql.csproj -c Re
 The NuGet package is written to `Dvali.Orm.Tools.PostgreSql/nupkg`. To try that build instead of the released one:
 
 ```powershell
-dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.1.0 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
+dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.1.1 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
 ```

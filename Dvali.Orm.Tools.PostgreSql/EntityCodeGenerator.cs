@@ -54,9 +54,9 @@ public static class EntityCodeGenerator
 {
     /// <summary>
     /// Generates one entity class per table. Returns a dictionary keyed by table name,
-    /// value is the full C# source file content.
+    /// value is the class name and the full C# source file content.
     /// </summary>
-    public static Dictionary<string, string> Generate(
+    public static Dictionary<string, (string ClassName, string SourceCode)> Generate(
         List<DvlSqlCreateTableExpression> tables,
         EntityGenerationOptions? options = null)
     {
@@ -69,10 +69,10 @@ public static class EntityCodeGenerator
         // referenced table -> list of (table that references it, fk column name)
         var reverseReferences = BuildReverseReferenceMap(tables);
 
-        var result = new Dictionary<string, string>();
+        var result = new Dictionary<string, (string ClassName, string SourceCode)>();
 
         foreach (var table in tables)
-            result[table.Name] = GenerateEntityClass(table, classNames, reverseReferences, options);
+            result[table.Name] = (classNames[table.Name], GenerateEntityClass(table, classNames, reverseReferences, options));
 
         return result;
     }

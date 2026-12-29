@@ -20,7 +20,7 @@
 		<RepositoryType>git</RepositoryType>
 		<PackageProjectUrl>https://github.com/DVLKinoMan/Dvali.Orm.Tools.PostgreSql</PackageProjectUrl>
 		<PackageTags>postgresql;orm;code-generation;migrations;dotnet-tool</PackageTags>
-		<Version>1.1.0</Version>
+		<Version>1.1.1</Version>
 		<RootNamespace>Dvali.Orm.Tools.PostgreSql</RootNamespace>
 		<GeneratePackageOnBuild Condition="'$(_IsPacking)' != 'true'">true</GeneratePackageOnBuild>
 	</PropertyGroup>
