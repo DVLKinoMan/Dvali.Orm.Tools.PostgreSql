@@ -143,5 +143,5 @@ dotnet pack .\Dvali.Orm.Tools.PostgreSql\Dvali.Orm.Tools.PostgreSql.csproj -c Re
 The NuGet package is written to `Dvali.Orm.Tools.PostgreSql/nupkg`. To try that build instead of the released one:
 
 ```powershell
-dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.1.1 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
+dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.2.0 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
 ```

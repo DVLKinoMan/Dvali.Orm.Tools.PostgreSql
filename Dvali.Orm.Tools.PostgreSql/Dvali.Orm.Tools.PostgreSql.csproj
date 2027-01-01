@@ -20,7 +20,7 @@
 		<RepositoryType>git</RepositoryType>
 		<PackageProjectUrl>https://github.com/DVLKinoMan/Dvali.Orm.Tools.PostgreSql</PackageProjectUrl>
 		<PackageTags>postgresql;orm;code-generation;migrations;dotnet-tool</PackageTags>
-		<Version>1.1.1</Version>
+		<Version>1.2.0</Version>
 		<RootNamespace>Dvali.Orm.Tools.PostgreSql</RootNamespace>
 		<GeneratePackageOnBuild Condition="'$(_IsPacking)' != 'true'">true</GeneratePackageOnBuild>
 	</PropertyGroup>
@@ -37,7 +37,7 @@
 		<PackageReference Include="System.CommandLine" Version="2.0.0-beta4.22272.1" />
 
 		<PackageReference Include="DvlSql" Version="4.3.12" />
-		<PackageReference Include="DvlSql.Domain" Version="1.0.0" />
+		<PackageReference Include="DvlSql.Domain" Version="1.1.0" />
 		<PackageReference Include="DvlSql.Extensions" Version="4.3.12" />
 		<PackageReference Include="DvlSql.PostgreSql" Version="0.5.6" />
 
