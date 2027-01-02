@@ -132,6 +132,23 @@ dvali-pg add-dto-controllers --startup-project ..\MyApp.Web --entity-project ..\
 
 Entity-valued properties are generated as the corresponding DTO types, including inside collections and nullable types. Both controller generation commands skip the `MigrationHistory` entity. Existing files are left unchanged; update or remove an existing DTO before regenerating it.
 
+## Choose endpoints and roles
+
+Both `add-controllers` and `add-dto-controllers` can limit the generated endpoints and require roles:
+
+```powershell
+dvali-pg add-controllers --startup-project ..\MyApp.Web --open edit --authorize view "delete=Admin,Manager"
+```
+
+- `--open` exposes endpoints without a role.
+- `--authorize` exposes endpoints to a role. The defaults are `Viewing`, `Adding`, `Editing` and `Deleting`. Name other roles after `=`; any one of them is enough. Keep the quotes when you list several.
+- Both accept `view`, `add`, `edit` and `delete`. Endpoints you don't mention are not exposed, so adding is not available in this example.
+- Without either option, new controllers expose every endpoint without a role.
+
+The options apply to every entity of the run. `add-controllers` also applies them to existing controllers, replacing their previous choice. Run it without the options to add controllers for new entities and keep the endpoints and roles of existing ones. `add-dto-controllers` never changes an existing controller.
+
+The generated code needs `Dvali.Orm.PostgreSql.Api` 1.3.0 or later, and your application must set up authentication. See [choosing endpoints and roles](https://github.com/DVLKinoMan/DvlSql.Orm2/blob/master/Dvali.Orm.PostgreSql.Api/README.md#choosing-endpoints-and-roles).
+
 ## Build and pack
 
 All dependencies come from NuGet. From the repository root:
@@ -143,5 +160,9 @@ dotnet pack .\Dvali.Orm.Tools.PostgreSql\Dvali.Orm.Tools.PostgreSql.csproj -c Re
 The NuGet package is written to `Dvali.Orm.Tools.PostgreSql/nupkg`. To try that build instead of the released one:
 
 ```powershell
-dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.2.0 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
+dotnet tool install --global Dvali.Orm.Tools.PostgreSql --version 1.3.0 --add-source .\Dvali.Orm.Tools.PostgreSql\nupkg
 ```
+
+## Publishing
+
+Every push to `master` builds the tool and checks that it starts, then publishes it if its `<Version>` is not on nuget.org yet. To release a new version, raise `<Version>` and push.
